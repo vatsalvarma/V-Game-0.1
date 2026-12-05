@@ -27,7 +27,7 @@
 <div id="start"><h1>OPEN CITY DRIVE</h1>
   <div>W/S or arrows: drive &middot; A/D: steer &middot; Space: handbrake &middot; Shift: boost &middot; C: camera &middot; L: lights &middot; R: reset &middot; N: day/night</div>
   <button id="go">Start</button></div>
-<div id="help">W/S gas/brake &middot; A/D steer<br>Space handbrake &middot; Shift boost<br>C camera &middot; L lights &middot; N day/night</div>
+<div id="help">W/S gas/brake &middot; A/D steer<br>Space handbrake &middot; Shift boost<br>C camera &middot; L lights &middot; N day/night &middot; T rain on/off</div>
 <canvas id="mini" width="340" height="340"></canvas>
 <div id="hud"><div id="spd">0</div><small>km/h</small></div>
 
@@ -38,6 +38,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -72,6 +73,7 @@ const hemi = new THREE.HemisphereLight(0xbcd4ff, 0x3a3a40, 0.6);
 scene.add(hemi);
 
 const dayCol = new THREE.Color(0x8fc4f0), duskCol = new THREE.Color(0xff9a5a), nightCol = new THREE.Color(0x05070f);
+let wet = true; const grayC = new THREE.Color(0x5f656e);
 let tod = 0.38; // 0..1, 0.25 sunrise, 0.5 noon, 0.75 sunset
 let night = 0, lightsOn = false, autoLights = true;
 const skyCol = new THREE.Color();
@@ -81,9 +83,10 @@ function applyTime() {
   const dayF = THREE.MathUtils.clamp(h * 3 + 0.5, 0, 1);
   const duskF = Math.max(0, 1 - Math.abs(h) * 4);
   skyCol.copy(nightCol).lerp(dayCol, dayF).lerp(duskCol, duskF * 0.7);
+  if (wet) skyCol.multiplyScalar(.62).lerp(grayC, .4);
   scene.background = skyCol;
   scene.fog.color.copy(skyCol);
-  sun.intensity = Math.max(0, h) * 3.2;
+  sun.intensity = Math.max(0, h) * 3.2 * (wet ? .35 : 1);
   sun.color.setHSL(0.1, duskF * 0.6, 0.9);
   hemi.intensity = 0.12 + dayF * 0.55;
   scene.environmentIntensity = 0.08 + dayF * 0.5;
@@ -96,7 +99,7 @@ scene.fog = new THREE.Fog(0x8fc4f0, 80, 520);
 
 // ---------- materials ----------
 const M = {
-  paint: new THREE.MeshPhysicalMaterial({ color: 0xc1121f, metalness: .6, roughness: .25, clearcoat: 1, clearcoatRoughness: .05 }),
+  paint: new THREE.MeshPhysicalMaterial({ color: 0xf2b705, metalness: .6, roughness: .25, clearcoat: 1, clearcoatRoughness: .05 }),
   glass: new THREE.MeshPhysicalMaterial({ color: 0x0b1219, metalness: .1, roughness: .05, clearcoat: 1, transparent: true, opacity: .7 }),
   black: new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: .6, metalness: .2 }),
   carbon: new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: .3, metalness: .7 }),
@@ -104,6 +107,10 @@ const M = {
   rim: new THREE.MeshStandardMaterial({ color: 0x2b2e34, roughness: .2, metalness: 1 }),
   head: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe6f1ff, emissiveIntensity: 1.2 }),
   tail: new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff0000, emissiveIntensity: .8 }),
+  rev: new THREE.MeshStandardMaterial({ color: 0xcccccc, emissive: 0xffffff, emissiveIntensity: .05 }),
+  ambL: new THREE.MeshStandardMaterial({ color: 0x663300, emissive: 0xff8800, emissiveIntensity: .05 }),
+  ambR: new THREE.MeshStandardMaterial({ color: 0x663300, emissive: 0xff8800, emissiveIntensity: .05 }),
+  chrome: new THREE.MeshStandardMaterial({ color: 0xdadde2, metalness: 1, roughness: .12 }),
 };
 
 // ---------- player car (original design) ----------
@@ -133,8 +140,13 @@ for (const s of [-1, 1]) {
   ell(.22, .04, .2, M.head, 2.1, .75, s * .62, 0, s * .3, -.25);
 }
 // TAIL LIGHTS: full-width bar + two clusters
-const tailBar = part(new THREE.BoxGeometry(.05, .07, 1.5), M.tail, -2.38, .78, 0);
-for (const s of [-1, 1]) part(new THREE.BoxGeometry(.06, .13, .32), M.tail, -2.32, .7, s * .7);
+for (const s of [-1, 1]) {
+  const tl = part(new THREE.BoxGeometry(.07, .16, .5), M.tail, -2.33, .76, s * .66, 0, s * .12, 0);   // brake / tail lamp
+  part(new THREE.BoxGeometry(.075, .05, .2), M.rev, -2.345, .66, s * .5);                            // reverse lamp
+  part(new THREE.BoxGeometry(.075, .05, .22), s > 0 ? M.ambR : M.ambL, -2.345, .83, s * .8);         // indicator
+}
+part(new THREE.BoxGeometry(.05, .035, .5), M.tail, -2.37, .78, 0);                                    // light bridge
+part(new THREE.BoxGeometry(.04, .17, .55), M.black, -2.34, .55, 0);                                   // plate recess
 // SPOILER: big GT wing on swan-neck stands
 for (const s of [-1, 1]) {
   part(new THREE.BoxGeometry(.08, .34, .05), M.carbon, -2.0, 1.02, s * .55);
@@ -148,6 +160,11 @@ for (const s of [-1, 1]) {
   ell(.1, .06, .09, M.paint, .55, 1.05, s * .86);
   part(new THREE.CylinderGeometry(.055, .055, .16, 20), M.carbon, -2.4, .4, s * .4, 0, 0, Math.PI / 2);
 }
+for (const s of [-1, 1]) {
+  part(new THREE.CylinderGeometry(.075, .075, .2, 24), M.chrome, -2.42, .4, s * .4, 0, 0, Math.PI / 2);
+  part(new THREE.CylinderGeometry(.055, .055, .21, 24), M.black, -2.425, .4, s * .4, 0, 0, Math.PI / 2);
+}
+for (let i = -3; i <= 3; i++) part(new THREE.BoxGeometry(.4, .09, .02), M.carbon, -2.28, .36, i * .17);
 // brake / reverse glow bar under wing
 const brakeLight = part(new THREE.BoxGeometry(.04, .03, .9), M.tail, -2.33, 1.0, 0);
 
@@ -191,8 +208,50 @@ scene.add(carRoot);
 const BLOCK = 90, ROAD = 18, RAD = 4;
 function rng(a, b) { let h = (a * 374761393 + b * 668265263) ^ 0x5bd1e995; return () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; h = Math.imul(h, 3266489917); h ^= h >>> 16; return (h >>> 0) / 4294967296; }; }
 
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ color: 0x141518, roughness: .8 }));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ color: 0x141518, roughness: .45 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+// wet-road mirror: planar reflection of the city, broken up with noisy puddles
+const wetShader = {
+  name: 'WetReflector',
+  uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, strength: { value: .62 } },
+  vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW;
+    void main(){ vUv = textureMatrix * vec4(position,1.0); vW = (modelMatrix * vec4(position,1.0)).xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float strength; varying vec4 vUv; varying vec3 vW;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+    float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+      return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+    void main(){
+      float puddle = smoothstep(.22, .7, n(vW.xz*.09)*.65 + n(vW.xz*.4)*.35);
+      vec4 uv = vUv; uv.xy += (n(vW.xz*7.) - .5) * .005 * uv.w;
+      vec4 base = texture2DProj(tDiffuse, uv);
+      gl_FragColor = vec4(base.rgb, strength * (.5 + .5*puddle));
+    }`
+};
+const mirror = new Reflector(new THREE.PlaneGeometry(1400, 1400), {
+  textureWidth: Math.floor(innerWidth * .6), textureHeight: Math.floor(innerHeight * .6),
+  clipBias: .003, shader: wetShader, multisample: 0
+});
+mirror.rotation.x = -Math.PI / 2; mirror.position.y = .04;
+mirror.material.transparent = true; mirror.material.depthWrite = false;
+mirror.material.polygonOffset = true; mirror.material.polygonOffsetFactor = -2;
+scene.add(mirror);
+
+// rain streaks around the camera
+const RAIN = 3500, rainPos = new Float32Array(RAIN * 6), rainP = new Float32Array(RAIN * 3);
+for (let i = 0; i < RAIN; i++) { rainP[i*3] = (Math.random()-.5)*70; rainP[i*3+1] = Math.random()*40; rainP[i*3+2] = (Math.random()-.5)*70; }
+const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xb8c6d8, transparent: true, opacity: .32, fog: false }));
+rain.frustumCulled = false; scene.add(rain);
+function stepRain(dt, cx, cz) {
+  for (let i = 0; i < RAIN; i++) {
+    let y = rainP[i*3+1] - 38 * dt; if (y < 0) y += 40; rainP[i*3+1] = y;
+    const x = cx + rainP[i*3], z = cz + rainP[i*3+2];
+    rainPos.set([x, y, z, x + .06, y + 1.1, z + .02], i * 6);
+  }
+  rainGeo.attributes.position.needsUpdate = true;
+}
 
 function winTex(lit) {
   const c = document.createElement('canvas'); c.width = 128; c.height = 256; const g = c.getContext('2d');
@@ -206,10 +265,10 @@ function winTex(lit) {
 }
 const bMats = [0xb9bfc7, 0x8d96a1, 0xa89f94, 0x6f7b8a, 0xc7b8a3].map(col => {
   const seed = Math.random();
-  return new THREE.MeshStandardMaterial({ color: col, map: winTex(false), emissive: 0xffffff, emissiveMap: winTex(true), emissiveIntensity: 0, roughness: .7, metalness: .1 });
+  return new THREE.MeshStandardMaterial({ color: col, map: winTex(false), emissive: 0xffffff, emissiveMap: winTex(true), emissiveIntensity: 0, roughness: .38, metalness: .15 });
 });
 const roadMark = new THREE.MeshBasicMaterial({ color: 0xe8e8e0 });
-const walkMat = new THREE.MeshStandardMaterial({ color: 0x8b8d90, roughness: .95 });
+const walkMat = new THREE.MeshStandardMaterial({ color: 0x5d6066, roughness: .32, metalness: .05 });
 const poleMat = new THREE.MeshStandardMaterial({ color: 0x30343a, metalness: .6, roughness: .5 });
 const lampMat = new THREE.MeshStandardMaterial({ color: 0xffe2b0, emissive: 0xffc070, emissiveIntensity: 0 });
 const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f6b34, roughness: .9 });
@@ -291,6 +350,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyC') camMode = (camMode + 1) % 3;
   if (e.code === 'KeyL') { autoLights = false; lightsOn = !lightsOn; }
   if (e.code === 'KeyN') { tod = (tod + .25) % 1; }
+  if (e.code === 'KeyT') { wet = !wet; mirror.visible = wet; rain.visible = wet; walkMat.roughness = wet ? .32 : .95; ground.material.roughness = wet ? .45 : .85; }
   if (e.code === 'KeyR') { P.x = P.z = 45; P.v = 0; P.yaw = 0; P.vx = P.vz = 0; }
   if (e.code === 'Space') e.preventDefault();
 });
@@ -393,6 +453,7 @@ function frame() {
   const dt = Math.min(clock.getDelta(), .05);
   if (started) tod = (tod + dt / 600) % 1;           // full day = 10 min
   applyTime();
+  scene.fog.near = wet ? 40 : 80; scene.fog.far = wet ? 330 : 520;
   stepCar(dt);
   updateChunks(P.x, P.z);
 
@@ -413,11 +474,18 @@ function frame() {
   for (const b of beams) b.intensity = lightsOn ? 260 : 0;
   M.head.emissiveIntensity = lightsOn ? 4 : .4;
   M.tail.emissiveIntensity = braking ? 5 : (lightsOn ? 2.2 : .5);
+  const rev = (keys.KeyS || keys.ArrowDown) && P.v < .5;
+  M.rev.emissiveIntensity = rev ? 5 : .05;
+  const blink = Math.floor(performance.now() / 380) % 2 === 0;
+  M.ambL.emissiveIntensity = (keys.KeyA || keys.ArrowLeft) && blink ? 5 : .05;
+  M.ambR.emissiveIntensity = (keys.KeyD || keys.ArrowRight) && blink ? 5 : .05;
   tailGlow.intensity = braking ? 8 : (lightsOn ? 3 : 0);
   for (const m of bMats) m.emissiveIntensity = night * 1.4;
   lampMat.emissiveIntensity = night * 6;
 
   updateCamera(dt);
+  mirror.position.x = P.x; mirror.position.z = P.z;
+  if (wet) stepRain(dt, camera.position.x, camera.position.z);
   // sun follows player
   sun.position.set(P.x + sunDir.x * 120, Math.max(10, sunDir.y * 120), P.z + sunDir.z * 120);
   sun.target.position.set(P.x, 0, P.z);
